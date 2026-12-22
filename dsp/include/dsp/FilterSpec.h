@@ -17,7 +17,17 @@ enum class FilterResponse {
     ChebyshevII,
     Elliptic,
     Bessel,
-    FIR          // Linear-phase windowed-sinc FIR
+    FIR          // Linear-phase FIR (windowed-sinc, moving average, or Type I-IV examples)
+};
+
+// FIR design mode (used when response == FilterResponse::FIR).
+enum class FirMode {
+    WindowedSinc,
+    MovingAverage, // Uniform N-point moving average (N = order + 1)
+    TypeI,         // Symmetric, odd length N=3:   y[n] = 0.5*(x[n] + x[n-2])
+    TypeII,        // Symmetric, even length N=2:  y[n] = 0.5*(x[n] + x[n-1])
+    TypeIII,       // Antisymmetric, odd length N=3:  y[n] = 0.5*(x[n] - x[n-2])
+    TypeIV         // Antisymmetric, even length N=2: y[n] = 0.5*(x[n] - x[n-1])
 };
 
 // FIR window functions. Values are persisted in presets, so only append.
@@ -51,6 +61,7 @@ struct FilterSpec {
     double         stopbandDb = 60.0;      // Elliptic stopband attenuation / Kaiser FIR target
     FirWindow      firWindow = FirWindow::Hamming; // FIR window function
     double         firWindowParam = 0.5;    // Gaussian sigma / Tukey alpha
+    FirMode        firMode = FirMode::WindowedSinc;
 
     [[nodiscard]] std::string typeName()     const noexcept;
     [[nodiscard]] std::string responseName() const noexcept;
@@ -60,6 +71,8 @@ struct FilterSpec {
     [[nodiscard]] bool        windowUsesParam() const noexcept; // Gaussian / Tukey
     [[nodiscard]] bool        windowUsesAtten() const noexcept; // Kaiser / Dolph-Chebyshev
     [[nodiscard]] bool        isFir()        const noexcept { return response == FilterResponse::FIR; }
+    [[nodiscard]] bool        isMovingAverage() const noexcept { return isFir() && firMode == FirMode::MovingAverage; }
+    [[nodiscard]] bool        isWindowedSinc()  const noexcept { return isFir() && firMode == FirMode::WindowedSinc; }
 };
 
 } // namespace dsp

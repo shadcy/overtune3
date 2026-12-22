@@ -64,6 +64,8 @@ static QJsonArray defaultPresets() {
                         48000, "~/presets/scientific/monotonic-passband"));
   arr.append(makePreset("fir_linear_phase_lpf_4k", 0, 5, 64, 4000, 0, 1.0, 60.0,
                         48000, "~/presets/fir/linear-phase-lowpass"));
+  arr.append(makePreset("moving_avg_2pt", 0, 5, 1, 12000, 0, 1.0, 60.0,
+                        48000, "~/presets/fir/2-point-moving-average"));
   return arr;
 }
 
@@ -144,6 +146,7 @@ void FilterEngine::finishAsyncDesign(DesignOutcome &&outcome) {
 static constexpr int kLastType = static_cast<int>(dsp::FilterType::BandStop);
 static constexpr int kLastResponse = static_cast<int>(dsp::FilterResponse::FIR);
 static constexpr int kLastWindow = static_cast<int>(dsp::FirWindow::DolphChebyshev);
+static constexpr int kLastFirMode = static_cast<int>(dsp::FirMode::TypeIV);
 
 void FilterEngine::setFilterType(int v) {
   if (v < 0 || v > kLastType) return;
@@ -214,6 +217,7 @@ void FilterEngine::applySpec(const QVariantMap &m) {
   s.response = static_cast<dsp::FilterResponse>(
       readInt("filterResponse", kLastResponse, static_cast<int>(s.response)));
   s.firWindow = static_cast<dsp::FirWindow>(readInt("firWindow", kLastWindow, static_cast<int>(s.firWindow)));
+  s.firMode = static_cast<dsp::FirMode>(readInt("firMode", kLastFirMode, static_cast<int>(s.firMode)));
   s.order = std::clamp(m.contains("order") ? m.value("order").toInt() : s.order, 1, maxOrderFor(s.response));
   s.sampleRate = readDouble("sampleRate", s.sampleRate);
   s.cutoffFreq = readDouble("cutoffFreq", s.cutoffFreq);
@@ -298,11 +302,28 @@ void FilterEngine::setFirWindowParam(double v) {
   }
 }
 
+void FilterEngine::setFirMode(int v) {
+  if (v < 0 || v > kLastFirMode) return;
+  auto mode = static_cast<dsp::FirMode>(v);
+  if (m_spec.firMode != mode) {
+    m_spec.firMode = mode;
+    if (mode == dsp::FirMode::MovingAverage) m_spec.order = 1;
+    else if (mode == dsp::FirMode::TypeI || mode == dsp::FirMode::TypeIII) m_spec.order = 2;
+    else if (mode == dsp::FirMode::TypeII || mode == dsp::FirMode::TypeIV) m_spec.order = 1;
+    emit specChanged();
+    design();
+  }
+}
+
 int FilterEngine::effectiveOrder() const {
-  // High-pass and band-stop FIR designs need an even order (odd tap count)
+  if (m_spec.firMode == dsp::FirMode::TypeI || m_spec.firMode == dsp::FirMode::TypeIII)
+    return 2;
+  if (m_spec.firMode == dsp::FirMode::TypeII || m_spec.firMode == dsp::FirMode::TypeIV)
+    return 1;
+  // High-pass and band-stop windowed-sinc FIR designs need an even order (odd tap count)
   const bool needsEven = m_spec.type == dsp::FilterType::HighPass ||
                          m_spec.type == dsp::FilterType::BandStop;
-  if (m_spec.isFir() && needsEven && m_spec.order % 2 != 0)
+  if (m_spec.isWindowedSinc() && needsEven && m_spec.order % 2 != 0)
     return m_spec.order + 1;
   return m_spec.order;
 }
@@ -313,7 +334,7 @@ double FilterEngine::edgeDb() const {
     case dsp::FilterResponse::ChebyshevI:
     case dsp::FilterResponse::Elliptic:    return -m_spec.rippleDb;
     case dsp::FilterResponse::ChebyshevII: return -m_spec.stopbandDb;
-    case dsp::FilterResponse::FIR:         return -6.0206;
+    case dsp::FilterResponse::FIR:         return m_spec.isWindowedSinc() ? -6.0206 : -3.0103;
     default:                               return -3.0103;
   }
 }
@@ -656,9 +677,35 @@ QString FilterEngine::filterTypeName() const {
   return QString::fromStdString(m_spec.typeName());
 }
 QString FilterEngine::filterResponseName() const {
+  if (m_spec.isMovingAverage())
+    return QString("Moving Average (%1-pt)").arg(m_spec.order + 1);
+  if (m_spec.firMode == dsp::FirMode::TypeI)   return "FIR Linear-Phase Type I";
+  if (m_spec.firMode == dsp::FirMode::TypeII)  return "FIR Linear-Phase Type II";
+  if (m_spec.firMode == dsp::FirMode::TypeIII) return "FIR Linear-Phase Type III";
+  if (m_spec.firMode == dsp::FirMode::TypeIV)  return "FIR Linear-Phase Type IV";
   if (m_spec.isFir())
     return QString("FIR %1").arg(QString::fromStdString(m_spec.windowLabel()));
   return QString::fromStdString(m_spec.responseName());
+}
+
+QString FilterEngine::impulseSymmetry() const {
+  if (m_coeff.isFir() && !m_coeff.fir.empty()) {
+    const auto &h = m_coeff.fir;
+    const size_t n = h.size();
+    double peak = 0.0;
+    for (double v : h) peak = std::max(peak, std::abs(v));
+    const double tol = std::max(1e-12, 1e-9 * peak);
+    bool sym = true;
+    bool antisym = true;
+    for (size_t i = 0; i < n / 2 + (n % 2); ++i) {
+      if (std::abs(h[i] - h[n - 1 - i]) > tol) sym = false;
+      if (std::abs(h[i] + h[n - 1 - i]) > tol) antisym = false;
+    }
+    if (sym)     return (n % 2 == 1) ? "Symmetric (Linear Phase · Type I)"  : "Symmetric (Linear Phase · Type II)";
+    if (antisym) return (n % 2 == 1) ? "Antisymmetric (Linear Phase · Type III)" : "Antisymmetric (Linear Phase · Type IV)";
+    return "Asymmetric (Non-Linear Phase)";
+  }
+  return "Asymmetric (IIR)";
 }
 QString FilterEngine::firWindowName() const {
   return QString::fromStdString(m_spec.windowName());

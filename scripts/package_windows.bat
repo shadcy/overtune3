@@ -13,7 +13,7 @@ set "PKG_NAME=overtune3-windows-x64"
 set "STAGE_DIR=%DIST_DIR%\staging\%PKG_NAME%"
 
 echo ========================================================
-echo   Packaging Overtune 3.3.0 for Windows x64
+echo   Packaging Overtune 3.5.0 for Windows x64
 echo ========================================================
 echo Root directory: %ROOT_DIR%
 

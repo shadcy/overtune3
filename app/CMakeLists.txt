@@ -62,6 +62,7 @@ qt_add_qml_module(FilterDesigner
         qml/components/ModeHeaderBar.qml
         qml/components/WindowMenuBar.qml
         qml/components/DesignVerifierModal.qml
+        qml/components/CsvInspectorModal.qml
         qml/pages/DesignPage.qml
         qml/pages/AnalysisPage.qml
         qml/pages/SimulationPage.qml

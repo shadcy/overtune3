@@ -152,12 +152,12 @@ Window {
 
             Repeater {
                 model: [
-                    { n: "1", title: "Linear-phase FIR filters",
-                      desc: "Design windowed-sinc FIR filters up to order 256 with 16 windows, including Kaiser, Dolph-Chebyshev, Gaussian and Tukey." },
-                    { n: "2", title: "IIR | FIR selector",
-                      desc: "Pick the structure first, then an IIR family or FIR window. Each keeps its own order, and captions explain what the cutoff means." },
-                    { n: "3", title: "More export targets",
-                      desc: "Export to MATLAB/Octave, Rust, WebAudio JavaScript and CSV alongside C, C++, Python and JSON." }
+                    { n: "1", title: "N-Point Moving Average FIR Filter",
+                      desc: "Design uniform linear-phase moving-average filters from 2-point (y[n] = ½(x[n] + x[n−1]), h = [0.5, 0.5]) up to 256-point under FIR > FIR Method, with a built-in 2-point preset." },
+                    { n: "2", title: "Linear-Phase FIR Types I–IV",
+                      desc: "Explore all four canonical linear-phase FIR classes directly under FIR > FIR Method: Type I (symmetric, odd length), Type II (symmetric, even length), Type III (antisymmetric, odd length), and Type IV (antisymmetric, even length)." },
+                    { n: "3", title: "Impulse Symmetry Classification",
+                      desc: "Automatically detects and displays whether an impulse response is Symmetric (Type I/II), Antisymmetric (Type III/IV), or Asymmetric on both the Impulse plot badge and Design summary." }
                 ]
 
                 delegate: Row {
@@ -233,10 +233,10 @@ Window {
 
             Repeater {
                 model: [
-                    { n: "4", title: "Smooth live plots",
-                      desc: "Designs compute in the background, so curves follow a dragged cutoff without stalling, and hidden plots no longer slow down edits." },
-                    { n: "5", title: "More accurate filters",
-                      desc: "Bessel filters now match the reference design exactly, and high cutoffs on low-pass and high-pass filters design correctly." }
+                    { n: "4", title: "Spike-Free Linear-Phase Group Delay",
+                      desc: "Eliminated Lorentzian group-delay spikes at FIR transmission zeros so linear-phase filters display their exact constant (N−1)/2 sample delay across the entire spectrum." },
+                    { n: "5", title: "Full Antisymmetric Linear-Phase Verification",
+                      desc: "Extended the DSP verifier and unit tests to validate both symmetric (Type I/II) and antisymmetric (Type III/IV) linear-phase FIR designs." }
                 ]
 
                 delegate: Row {

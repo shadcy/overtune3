@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import QtQuick.Dialogs
 import "../components"
 
-// SimulationPage.qml — interactive signal generator & live filter simulation
+// SimulationPage.qml — Interactive signal generator, CSV data analyzer & live filter simulation
 Item {
     id: root
     Layout.fillWidth: true
@@ -13,12 +13,22 @@ Item {
     implicitHeight: 600
     clip: true
 
-    readonly property int pageMargin: width < 700 ? 12 : 20
+    readonly property int pageMargin: width < 700 ? 10 : 16
     property alias signalPlot: sigPlot
+    property int currentSignalIndex: 0
 
-    function generateSelectedSignal() {
-        switch (signalCombo.currentIndex) {
-        case 0: { // Dual-Tone
+    function showNotification(msg, isError) {
+        const w = Window.window
+        if (w && typeof w.showNotification === "function") {
+            w.showNotification(msg, !!isError)
+        }
+    }
+
+    function generateSyntheticSignal(index) {
+        currentSignalIndex = index
+        signalCombo.currentIndex = index
+        switch (index) {
+        case 0: { // Dual-Tone Wave
             const f1 = Math.max(200, Math.round(filterEngine.cutoffFreq * 0.4))
             const f2 = Math.min(filterEngine.sampleRate * 0.45, Math.round(filterEngine.cutoffFreq * 2.2))
             simulation.generateMultiTone(f1, f2, filterEngine.sampleRate, 0.04)
@@ -50,16 +60,14 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: root.pageMargin
-        spacing: 12
+        spacing: 10
 
-        // ── Consistent Tab Page Headline ──────────────────────────────────────
+        // ── Header ────────────────────────────────────────────────────────────
         PageHeader {
             Layout.fillWidth: true
             title: "Signal Simulation Studio"
             badgeText: filterEngine.responseName + " " + filterEngine.typeName + " (" + filterEngine.orderLabel + ")"
 
-
-            // Standalone Scope Window Opener
             Rectangle {
                 implicitHeight: 28
                 implicitWidth: popScopeRow.implicitWidth + 16
@@ -103,8 +111,7 @@ Item {
             }
         }
 
-
-        // Signal Generator Toolbar
+        // ── Toolbar ───────────────────────────────────────────────────────────
         Flickable {
             Layout.fillWidth: true
             Layout.preferredHeight: 32
@@ -141,8 +148,24 @@ Item {
                         "Square Wave",
                         "White Noise"
                     ]
-                    currentIndex: 0
-                    onActivated: root.generateSelectedSignal()
+                    currentIndex: simulation.isCsvLoaded || simulation.isWavLoaded ? -1 : root.currentSignalIndex
+                    displayText: simulation.isCsvLoaded ? ("CSV: " + simulation.currentCsvFileName) : (simulation.isWavLoaded ? ("WAV: " + simulation.signalLabel) : currentText)
+                    onActivated: (index) => root.generateSyntheticSignal(index)
+                }
+
+                // Quick Column Switcher for multi-column CSV datasets
+                StyledCombo {
+                    id: csvColCombo
+                    visible: simulation.isCsvLoaded && simulation.csvColumns.length > 1
+                    implicitWidth: 130
+                    implicitHeight: 30
+                    model: simulation.csvColumns
+                    currentIndex: simulation.selectedCsvColumn
+                    onActivated: (index) => {
+                        simulation.selectCsvColumn(index)
+                        simulation.applyFilter(filterEngine)
+                        sigPlot.restartAnimation()
+                    }
                 }
 
                 StyledButton {
@@ -150,7 +173,14 @@ Item {
                     primary: true
                     implicitWidth: 124
                     implicitHeight: 30
-                    onClicked: root.generateSelectedSignal()
+                    onClicked: {
+                        if (simulation.isCsvLoaded || simulation.isWavLoaded) {
+                            simulation.applyFilter(filterEngine)
+                            sigPlot.restartAnimation()
+                        } else {
+                            root.generateSyntheticSignal(signalCombo.currentIndex >= 0 ? signalCombo.currentIndex : 0)
+                        }
+                    }
                 }
 
                 StyledButton {
@@ -174,19 +204,96 @@ Item {
                 }
 
                 StyledButton {
+                    text: "Load CSV..."
+                    primary: false
+                    implicitWidth: 96
+                    implicitHeight: 30
+                    onClicked: {
+                        if (Qt.platform.os === "windows") {
+                            const file = simulation.browseOpenFile("Open CSV Data File", "csv")
+                            if (file && file.length > 0) {
+                                if (simulation.loadCsv(file, -1)) {
+                                    simulation.applyFilter(filterEngine)
+                                    sigPlot.restartAnimation()
+                                }
+                            }
+                        } else {
+                            csvDialog.open()
+                        }
+                    }
+                }
+
+                StyledButton {
                     text: "Load WAV..."
                     primary: false
                     implicitWidth: 96
                     implicitHeight: 30
-                    onClicked: wavDialog.open()
+                    onClicked: {
+                        if (Qt.platform.os === "windows") {
+                            const file = simulation.browseOpenFile("Open WAV Audio File", "wav")
+                            if (file && file.length > 0) {
+                                simulation.loadWav(file)
+                                simulation.applyFilter(filterEngine)
+                                sigPlot.restartAnimation()
+                            }
+                        } else {
+                            wavDialog.open()
+                        }
+                    }
                 }
 
+                // CSV Dataset Table & Inspector Button
                 StyledButton {
-                    text: "Load CSV..."
+                    visible: simulation.isCsvLoaded
+                    text: "Inspect CSV..."
                     primary: false
-                    implicitWidth: 92
+                    implicitWidth: 104
                     implicitHeight: 30
-                    onClicked: csvDialog.open()
+                    onClicked: csvInspectorModal.open()
+                }
+
+                // One-click Sample Rate Sync (active when CSV has detected time base differing from filter)
+                Rectangle {
+                    visible: simulation.isCsvLoaded && simulation.hasDetectedSampleRate && Math.abs(filterEngine.sampleRate - simulation.detectedSampleRate) >= 1
+                    height: 30
+                    radius: 5
+                    color: syncFsMouse.containsMouse ? (theme.isDark ? "#2A3644" : "#E1ECF7") : theme.surfaceHigh
+                    border.color: theme.accent
+                    border.width: 1
+                    implicitWidth: syncFsRow.implicitWidth + 14
+
+                    Row {
+                        id: syncFsRow
+                        anchors.centerIn: parent
+                        spacing: 5
+                        Codicon {
+                            icon: "pulse"
+                            iconSize: 12
+                            iconColor: theme.accent
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Text {
+                            text: "Sync fs: " + (simulation.detectedSampleRate >= 1000 ? (simulation.detectedSampleRate / 1000).toFixed(1) + " kHz" : Math.round(simulation.detectedSampleRate) + " Hz")
+                            font.family: "Stack Sans Headline"
+                            font.pixelSize: 11
+                            font.weight: Font.SemiBold
+                            color: theme.accent
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+
+                    MouseArea {
+                        id: syncFsMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            simulation.syncFilterSampleRate(filterEngine)
+                            simulation.applyFilter(filterEngine)
+                            sigPlot.restartAnimation()
+                            root.showNotification("Filter sampling rate synchronized to CSV: " + Math.round(simulation.detectedSampleRate).toLocaleString() + " Hz", false)
+                        }
+                    }
                 }
 
                 StyledButton {
@@ -200,7 +307,7 @@ Item {
             }
         }
 
-        // Active Signal Status & Info Bar
+        // ── Active Signal Status Bar ──────────────────────────────────────────
         Rectangle {
             Layout.fillWidth: true
             height: 32
@@ -212,30 +319,50 @@ Item {
             Row {
                 anchors.left: parent.left
                 anchors.leftMargin: 12
+                anchors.right: popScopeButton.left
+                anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
 
                 Codicon {
-                    icon: "pulse"
+                    icon: simulation.isCsvLoaded ? "database" : (simulation.isWavLoaded ? "file-media" : "pulse")
                     iconSize: 13
                     iconColor: theme.accent
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
                 Text {
-                    text: simulation.hasData
-                        ? ("Input: " + simulation.signalLabel + "  ·  Filtered with current DSP design")
-                        : "No signal active — select a signal and click Run Simulation above."
+                    text: {
+                        if (simulation.isCsvLoaded) {
+                            return "CSV: " + simulation.currentCsvFileName + "  ·  "
+                                + simulation.rawSampleCount.toLocaleString() + " samples"
+                                + (simulation.csvColumns.length > 0 && simulation.selectedCsvColumn < simulation.csvColumns.length
+                                    ? "  ·  Channel: [" + simulation.csvColumns[simulation.selectedCsvColumn] + "]" : "")
+                                + (simulation.hasDetectedSampleRate
+                                    ? "  ·  fs: " + (simulation.detectedSampleRate >= 1000 ? (simulation.detectedSampleRate / 1000).toFixed(1) + " kHz" : Math.round(simulation.detectedSampleRate) + " Hz") : "")
+                                + "  ·  Delimiter: '" + simulation.csvDelimiter + "'"
+                        }
+                        if (simulation.isWavLoaded) {
+                            return "Audio: " + simulation.signalLabel + "  ·  DSP filtered"
+                        }
+                        if (simulation.hasData) {
+                            return "Input: " + simulation.signalLabel + "  ·  Filtered with current DSP design"
+                        }
+                        return "No signal active — select a preset or load a CSV/WAV file."
+                    }
                     font.family: "Stack Sans Headline"
-                    font.pixelSize: 13
+                    font.pixelSize: 12
                     color: theme.primaryText
                     anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    width: parent.width - 24
                 }
             }
 
             Rectangle {
+                id: popScopeButton
                 anchors.right: parent.right
-                anchors.rightMargin: 8
+                anchors.rightMargin: 6
                 anchors.verticalCenter: parent.verticalCenter
                 width: 26
                 height: 22
@@ -270,7 +397,7 @@ Item {
             }
         }
 
-
+        // ── Plot Canvas ───────────────────────────────────────────────────────
         FilterCard {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -280,6 +407,49 @@ Item {
                 id: sigPlot
                 anchors.fill: parent
             }
+        }
+    }
+
+    // Dedicated CSV Dataset Inspector & Column Setup Modal
+    CsvInspectorModal {
+        id: csvInspectorModal
+        engineRef: filterEngine
+        onColumnApplied: (colIndex) => {
+            simulation.applyFilter(filterEngine)
+            sigPlot.restartAnimation()
+        }
+    }
+
+    // Drag and Drop Area for CSV and audio files
+    DropArea {
+        id: pageDropArea
+        anchors.fill: parent
+        onEntered: (drag) => drag.accept(Qt.LinkAction)
+        onDropped: (drop) => {
+            if (drop.hasUrls && drop.urls.length > 0) {
+                const rawUrl = drop.urls[0].toString()
+                const clean = rawUrl.toLowerCase()
+                if (clean.endsWith(".csv") || clean.endsWith(".tsv") || clean.endsWith(".txt") || clean.endsWith(".dat")) {
+                    if (simulation.loadCsv(rawUrl, -1)) {
+                        simulation.applyFilter(filterEngine)
+                        sigPlot.restartAnimation()
+                        root.showNotification("Loaded CSV: " + simulation.currentCsvFileName + " (" + simulation.rawSampleCount.toLocaleString() + " samples)", false)
+                    }
+                } else if (clean.endsWith(".wav")) {
+                    simulation.loadWav(rawUrl)
+                    simulation.applyFilter(filterEngine)
+                    sigPlot.restartAnimation()
+                    root.showNotification("Loaded audio: " + simulation.signalLabel, false)
+                }
+            }
+        }
+    }
+
+    // CSV Error Notification Listener
+    Connections {
+        target: simulation
+        function onErrorOccurred(message) {
+            root.showNotification("CSV Import: " + message, true)
         }
     }
 
@@ -294,32 +464,34 @@ Item {
     }
 
     Component.onCompleted: {
-        if (!simulation.hasData) {
-            const f1 = Math.max(200, Math.round(filterEngine.cutoffFreq * 0.4))
-            const f2 = Math.min(filterEngine.sampleRate * 0.45, Math.round(filterEngine.cutoffFreq * 2.2))
-            simulation.generateMultiTone(f1, f2, filterEngine.sampleRate, 0.04)
+        if (!simulation.hasData && !simulation.isCsvLoaded) {
+            root.generateSyntheticSignal(0)
+        } else if (simulation.hasData) {
+            simulation.applyFilter(filterEngine)
         }
-        simulation.applyFilter(filterEngine)
     }
 
     FileDialog {
         id: wavDialog
         title: "Open WAV File"
-        options: FileDialog.DontUseNativeDialog
         nameFilters: ["WAV files (*.wav)", "All files (*)"]
         onAccepted: {
             simulation.loadWav(selectedFile.toString())
             simulation.applyFilter(filterEngine)
+            sigPlot.restartAnimation()
         }
     }
+
     FileDialog {
         id: csvDialog
         title: "Open CSV File"
-        options: FileDialog.DontUseNativeDialog
-        nameFilters: ["CSV files (*.csv *.txt)", "All files (*)"]
+        nameFilters: ["CSV files (*.csv *.CSV)", "Data files (*.txt *.tsv *.dat)", "All files (*)"]
         onAccepted: {
-            simulation.loadCsv(selectedFile.toString())
-            simulation.applyFilter(filterEngine)
+            if (simulation.loadCsv(selectedFile.toString(), -1)) {
+                simulation.applyFilter(filterEngine)
+                sigPlot.restartAnimation()
+                root.showNotification("Loaded CSV: " + simulation.currentCsvFileName + " (" + simulation.rawSampleCount.toLocaleString() + " samples)", false)
+            }
         }
     }
 }

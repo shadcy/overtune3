@@ -10,6 +10,8 @@ out/
 bin/
 lib/
 dist/
+latex/
+*.pdf
 *.zip
 *.tar.gz
 *.tgz

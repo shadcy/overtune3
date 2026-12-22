@@ -13,4 +13,7 @@ FilterCoefficients designFir(const FilterSpec& spec);
 // Effective FIR order actually designed for a spec (after even-order rounding).
 int firEffectiveOrder(const FilterSpec& spec) noexcept;
 
+// Linear-phase N-point moving average FIR design (N = order + 1, taps = 1/N).
+FilterCoefficients designMovingAverage(const FilterSpec& spec);
+
 } // namespace dsp::internal

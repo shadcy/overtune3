@@ -23,6 +23,22 @@ Item {
         "Maximally flat group delay, gentlest roll-off"
     ]
     readonly property int firResponse: 5
+    readonly property var firModeNames: [
+        "Windowed Sinc",
+        "Moving Average (N-pt)",
+        "Type I — ½(x[n] + x[n−2])",
+        "Type II — ½(x[n] + x[n−1])",
+        "Type III — ½(x[n] − x[n−2])",
+        "Type IV — ½(x[n] − x[n−1])"
+    ]
+    readonly property var firModeHints: [
+        "Linear-phase windowed-sinc FIR with tunable window and order",
+        "Uniform N-point moving average: y[n] = (1/N) Σ x[n−k] · exact linear phase",
+        "Type I (Symmetric, odd length N=3): h = [0.5, 0, 0.5] · 1.0 smp delay",
+        "Type II (Symmetric, even length N=2): h = [0.5, 0.5] · 0.5 smp delay",
+        "Type III (Antisymmetric, odd length N=3): h = [0.5, 0, −0.5] · 1.0 smp delay",
+        "Type IV (Antisymmetric, even length N=2): h = [0.5, −0.5] · 0.5 smp delay"
+    ]
     readonly property var firWindowNames: filterEngine.firWindowNames()
     // Typical first-sidelobe level and use, indexed like dsp::FirWindow
     readonly property var firWindowHints: [
@@ -43,18 +59,22 @@ Item {
         "Sine window, -23 dB sidelobes",
         "Equal sidelobes at the chosen attenuation"
     ]
-    readonly property bool shownUsesParam: shownIsFir && (shownFirWindow === 11 || shownFirWindow === 12)
-    readonly property bool shownUsesAtten: shownIsFir && (shownFirWindow === 4 || shownFirWindow === 15)
+    readonly property int shownFirMode: hasPendingChanges ? pendingFirMode : filterEngine.firMode
+    readonly property bool shownIsFir: shownResponse === firResponse
+    readonly property bool shownIsSinc: shownIsFir && shownFirMode === 0
+    readonly property bool shownIsMovingAvg: shownIsFir && shownFirMode === 1
+    readonly property bool shownIsFixedType: shownIsFir && shownFirMode >= 2
+    readonly property bool shownUsesParam: shownIsSinc && (shownFirWindow === 11 || shownFirWindow === 12)
+    readonly property bool shownUsesAtten: shownIsSinc && (shownFirWindow === 4 || shownFirWindow === 15)
     readonly property int shownResponse: hasPendingChanges ? pendingResponse : filterEngine.filterResponse
     readonly property int shownFirWindow: hasPendingChanges ? pendingFirWindow : filterEngine.firWindow
-    readonly property bool shownIsFir: shownResponse === firResponse
     readonly property int shownType: hasPendingChanges ? pendingType : filterEngine.filterType
     readonly property int shownOrder: hasPendingChanges ? pendingOrder : filterEngine.order
     readonly property double shownRipple: hasPendingChanges ? pendingRipple : filterEngine.rippleDb
     readonly property double shownStopband: hasPendingChanges ? pendingStopband : filterEngine.stopbandDb
     readonly property bool isBand: shownType >= 2
-    // High-pass / band-stop FIRs need an even order (odd tap count); the engine rounds up
-    readonly property int shownEffectiveOrder: shownIsFir && (shownType === 1 || shownType === 3) && shownOrder % 2 !== 0
+    // High-pass / band-stop windowed-sinc FIRs need an even order (odd tap count); the engine rounds up
+    readonly property int shownEffectiveOrder: shownIsSinc && (shownType === 1 || shownType === 3) && shownOrder % 2 !== 0
                                                ? shownOrder + 1 : shownOrder
     // What the cutoff slider means for the shown family (same targets the verifier checks)
     readonly property string cutoffMeaning: {
@@ -85,6 +105,7 @@ Item {
     property double pendingStopband: filterEngine.stopbandDb
     property int pendingFirWindow: filterEngine.firWindow
     property double pendingFirWindowParam: filterEngine.firWindowParam
+    property int pendingFirMode: filterEngine.firMode
 
     function syncPendingWithEngine() {
         pendingType = filterEngine.filterType
@@ -97,6 +118,7 @@ Item {
         pendingStopband = filterEngine.stopbandDb
         pendingFirWindow = filterEngine.firWindow
         pendingFirWindowParam = filterEngine.firWindowParam
+        pendingFirMode = filterEngine.firMode
         if (filterEngine.filterResponse !== firResponse)
             lastIirResponse = filterEngine.filterResponse
         pendingIirOrderMemo = -1
@@ -133,7 +155,8 @@ Item {
             rippleDb: pendingRipple,
             stopbandDb: pendingStopband,
             firWindow: pendingFirWindow,
-            firWindowParam: pendingFirWindowParam
+            firWindowParam: pendingFirWindowParam,
+            firMode: pendingFirMode
         })
         syncPendingWithEngine()
         if (freqPlot) {
@@ -353,6 +376,8 @@ Item {
 
                 ParameterRow {
                     width: parent.width
+                    visible: !root.shownIsFir || root.shownIsSinc
+                    height: visible ? implicitHeight : 0
                     label: "Topology"
                     StyledCombo {
                         width: parent.width
@@ -379,8 +404,40 @@ Item {
 
                 Hint {
                     text: root.shownIsFir
-                          ? "Finite impulse response: exactly linear phase and always stable, at the cost of a high order"
+                          ? "Finite impulse response: exactly linear phase and always stable"
                           : "Infinite impulse response: steep roll-off at low order, non-linear phase"
+                }
+
+                ParameterRow {
+                    width: parent.width
+                    visible: root.shownIsFir
+                    height: visible ? implicitHeight : 0
+                    label: "FIR Method"
+                    StyledCombo {
+                        width: parent.width
+                        model: root.firModeNames
+                        currentIndex: root.shownFirMode
+                        onActivated: {
+                            if (!root.hasPendingChanges) root.syncPendingWithEngine()
+                            root.pendingFirMode = currentIndex
+                            if (currentIndex === 1) {
+                                root.pendingType = 0
+                                root.pendingOrder = 1
+                            } else if (currentIndex === 2 || currentIndex === 4) {
+                                root.pendingType = 0
+                                root.pendingOrder = 2
+                            } else if (currentIndex === 3 || currentIndex === 5) {
+                                root.pendingType = 0
+                                root.pendingOrder = 1
+                            }
+                            root.hasPendingChanges = true
+                        }
+                    }
+                }
+
+                Hint {
+                    visible: root.shownIsFir
+                    text: root.firModeHints[root.shownFirMode] || ""
                 }
 
                 ParameterRow {
@@ -409,7 +466,7 @@ Item {
 
                 ParameterRow {
                     width: parent.width
-                    visible: root.shownIsFir
+                    visible: root.shownIsSinc
                     height: visible ? implicitHeight : 0
                     label: "Window"
                     StyledCombo {
@@ -428,7 +485,7 @@ Item {
                 }
 
                 Hint {
-                    visible: root.shownIsFir
+                    visible: root.shownIsSinc
                     text: root.firWindowHints[root.shownFirWindow] || ""
                 }
 
@@ -460,11 +517,13 @@ Item {
 
                 ParameterRow {
                     width: parent.width
-                    label: "Order"
+                    visible: !root.shownIsFixedType
+                    height: visible ? implicitHeight : 0
+                    label: root.shownIsMovingAvg ? "Order (N−1)" : "Order"
                     StyledSlider {
                         width: parent.width
                         from: 1
-                        to: filterEngine.maxOrder(root.shownResponse)
+                        to: root.shownIsMovingAvg ? 255 : filterEngine.maxOrder(root.shownResponse)
                         value: root.shownOrder
                         stepSize: 1
                         valueDecimals: 0
@@ -481,12 +540,16 @@ Item {
 
                 Hint {
                     visible: root.shownIsFir
-                    text: (root.shownEffectiveOrder + 1) + " taps · "
-                          + (root.shownEffectiveOrder / 2) + " sample delay"
-                          + (root.shownEffectiveOrder !== root.shownOrder
-                             ? " · odd order raised to " + root.shownEffectiveOrder
-                               + " (high-pass/band-stop need an odd tap count)"
-                             : "")
+                    text: root.shownIsMovingAvg
+                          ? (root.shownOrder + 1) + "-point moving average · " + (root.shownOrder / 2) + " smp delay (linear phase)"
+                          : (root.shownIsFixedType
+                             ? root.firModeHints[root.shownFirMode]
+                             : ((root.shownEffectiveOrder + 1) + " taps · "
+                                + (root.shownEffectiveOrder / 2) + " sample delay"
+                                + (root.shownEffectiveOrder !== root.shownOrder
+                                   ? " · odd order raised to " + root.shownEffectiveOrder
+                                     + " (high-pass/band-stop need an odd tap count)"
+                                   : "")))
                 }
 
                 ParameterRow {
@@ -510,6 +573,8 @@ Item {
 
                 ParameterRow {
                     width: parent.width
+                    visible: !root.shownIsFir || root.shownIsSinc
+                    height: visible ? implicitHeight : 0
                     label: root.isBand ? "Fc Low" : "Cutoff"
                     StyledSlider {
                         width: parent.width
@@ -532,7 +597,7 @@ Item {
 
                 ParameterRow {
                     width: parent.width
-                    visible: root.isBand
+                    visible: root.isBand && (!root.shownIsFir || root.shownIsSinc)
                     height: visible ? implicitHeight : 0
                     opacity: visible ? 1 : 0
                     label: "Fc High"
@@ -556,6 +621,7 @@ Item {
                 }
 
                 Hint {
+                    visible: !root.shownIsFir || root.shownIsSinc
                     text: root.isBand ? root.cutoffMeaning.replace("Cutoff =", "Each edge =") : root.cutoffMeaning
                 }
 
@@ -840,13 +906,21 @@ Item {
                         }
                         FlatRow {
                             visible: filterEngine.isFir; height: visible ? 34 : 0
-                            lbl: "Taps / Window"
-                            val: filterEngine.tapCount + " \u00b7 " + filterEngine.windowLabel
+                            lbl: filterEngine.isWindowedSinc ? "Taps / Window" : "Taps"
+                            val: filterEngine.isMovingAverage
+                                 ? filterEngine.tapCount + " \u00b7 Uniform (1/" + filterEngine.tapCount + ")"
+                                 : (filterEngine.isWindowedSinc
+                                    ? filterEngine.tapCount + " \u00b7 " + filterEngine.windowLabel
+                                    : filterEngine.tapCount + " taps")
                         }
                         FlatRow {
                             visible: filterEngine.isFir; height: visible ? 34 : 0
                             lbl: "Group Delay"
                             val: ((filterEngine.tapCount - 1) / 2).toFixed(1) + " smp (linear phase)"
+                        }
+                        FlatRow {
+                            lbl: "Impulse"
+                            val: filterEngine.impulseSymmetry
                         }
                         FlatRow {
                             lbl: "Sample Rate"
@@ -855,6 +929,7 @@ Item {
                                  : filterEngine.sampleRate + " Hz"
                         }
                         FlatRow {
+                            visible: !filterEngine.isFir || filterEngine.isWindowedSinc; height: visible ? 34 : 0
                             lbl: filterEngine.filterType >= 2 ? "Fc Low" : "Cutoff (" + filterEngine.edgeDb.toFixed(1).replace("-", "\u2212") + " dB)"
                             val: filterEngine.cutoffFreq >= 1000
                                  ? (filterEngine.cutoffFreq / 1000).toFixed(3) + " kHz"

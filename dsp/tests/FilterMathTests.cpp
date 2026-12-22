@@ -268,6 +268,65 @@ void runFileReaderChecks() {
     { std::ofstream f(csv); f << "time;value\n0;0.5\n1;0.75\n"; }
     col = dsp::CsvReader::readColumn(csv, 1);
     check(col.size() == 2 && col[1] == 0.75, "CSV header row is skipped and ';' delimiter detected");
+
+    // Quoted CSV (Pandas / Excel)
+    { std::ofstream f(csv); f << "\"time\",\"voltage\"\n\"0.0\",\"0.5\"\n\"0.001\",\"0.75\"\n"; }
+    col = dsp::CsvReader::readColumn(csv, 1);
+    check(col.size() == 2 && col[0] == 0.5 && col[1] == 0.75, "Quoted cells are parsed properly");
+
+    // Space / whitespace delimited (LTSpice / NumPy)
+    { std::ofstream f(csv); f << "0.0    0.5\n0.001    0.75\n"; }
+    col = dsp::CsvReader::readColumn(csv, 1);
+    check(col.size() == 2 && col[0] == 0.5 && col[1] == 0.75, "Space delimited columns parsed properly");
+
+    // UTF-8 BOM handling
+    { std::ofstream f(csv, std::ios::binary); f << "\xEF\xBB\xBF" << "0.5\n0.75\n"; }
+    col = dsp::CsvReader::readColumn(csv, 0);
+    check(col.size() == 2 && col[0] == 0.5, "UTF-8 BOM headerless keeps first sample");
+
+    // Oscilloscope multi-line metadata header
+    { std::ofstream f(csv); f << "Model,DS1054Z\nInterval,1e-4\nTime,Voltage\n0.0,0.5\n0.001,0.75\n"; }
+    col = dsp::CsvReader::readColumn(csv, 1);
+    check(col.size() == 2 && col[0] == 0.5, "Oscilloscope multi-line metadata header skipped cleanly");
+
+    // European semicolon with decimal comma
+    { std::ofstream f(csv); f << "time;voltage\n0;0,5\n1;0,75\n"; }
+    col = dsp::CsvReader::readColumn(csv, 1);
+    check(col.size() == 2 && col[0] == 0.5 && col[1] == 0.75, "European semicolon with decimal comma parsed");
+
+    // Auto-detection col = -1 (skips time, picks signal)
+    { std::ofstream f(csv); f << "Time,Voltage\n0.0,0.5\n0.001,0.75\n"; }
+    col = dsp::CsvReader::readColumn(csv, -1);
+    check(col.size() == 2 && col[0] == 0.5, "Auto-detection col = -1 selects signal column");
+
+    // Non-numeric col 0 auto fallback
+    { std::ofstream f(csv); f << "Time,Voltage\n10:00:00,0.5\n10:00:01,0.75\n"; }
+    col = dsp::CsvReader::readColumn(csv, 0);
+    check(col.size() == 2 && col[0] == 0.5, "Non-numeric col 0 gracefully falls back to signal column");
+
+    // Inspect function
+    auto info = dsp::CsvReader::inspect(csv);
+    check(info.columnCount == 2 && info.headers[1] == "Voltage" && info.recommendedColumn == 1,
+          "CsvReader::inspect returns correct headers and recommended column");
+
+    // Inspect time column and sample rate
+    { std::ofstream f(csv); f << "Time,CH1\n0.000,1.0\n0.001,2.0\n0.002,3.0\n"; }
+    info = dsp::CsvReader::inspect(csv);
+    check(info.timeColumn == 0, "Time column auto-detected");
+    check(std::abs(info.detectedSampleRate - 1000.0) < 1e-3, "Sample rate 1000 Hz correctly inferred from dt=0.001s");
+    check(info.previewRows.size() == 3, "Preview rows correctly captured");
+    check(info.columns.size() == 2 && info.columns[1].size() == 3, "Parsed columns vector available in CsvInfo");
+
+    // Delimiter override
+    { std::ofstream f(csv); f << "A|B\n1.0|2.0\n3.0|4.0\n"; }
+    info = dsp::CsvReader::inspect(csv, '|');
+    check(info.columnCount == 2 && info.delimiter == '|' && info.headers[0] == "A", "Delimiter override to '|' works");
+
+    // Missing value recovery keeps sample alignment
+    { std::ofstream f(csv); f << "T,V\n0,1.0\n1,NaN\n2,3.0\n"; }
+    col = dsp::CsvReader::readColumn(csv, 1);
+    check(col.size() == 3 && col[1] == 1.0, "Missing sample repeats previous value preserving row count");
+
     std::remove(csv.c_str());
 }
 
@@ -288,6 +347,81 @@ void runExporterChecks() {
               "Rust export writes float literals");
         const auto json = dsp::CodeExporter::generate(coeff, spec, dsp::ExportFormat::Json);
         check(json.find("\"isStable\": true") != std::string::npos, "JSON export reports stability");
+    }
+}
+
+void runMovingAverageChecks() {
+    dsp::FilterSpec spec;
+    spec.response = dsp::FilterResponse::FIR;
+    spec.firMode = dsp::FirMode::MovingAverage;
+    spec.type = dsp::FilterType::LowPass;
+    spec.order = 1; // 2-point moving average: y[n] = 0.5*(x[n] + x[n-1])
+    spec.sampleRate = 48000.0;
+
+    const auto coeff = dsp::designFilter(spec);
+    check(coeff.isFir() && coeff.fir.size() == 2, "2-point moving average has 2 taps");
+    check(std::abs(coeff.fir[0] - 0.5) < 1e-15 && std::abs(coeff.fir[1] - 0.5) < 1e-15,
+          "2-point moving average impulse response is [0.5, 0.5]");
+    check(coeff.poles.size() == 1 && std::abs(coeff.poles[0]) == 0.0,
+          "2-point moving average pole is at z = 0");
+    check(coeff.zeros.size() == 1 && std::abs(coeff.zeros[0] - std::complex<double>{-1.0, 0.0}) < 1e-12,
+          "2-point moving average zero is at z = -1");
+
+    const auto analysis = dsp::FilterAnalysis::compute(coeff, spec.sampleRate, 1024, spec.cutoffFreq);
+    check(analysis.impulseResponse.size() >= 2 &&
+          std::abs(analysis.impulseResponse[0] - 0.5) < 1e-15 &&
+          std::abs(analysis.impulseResponse[1] - 0.5) < 1e-15 &&
+          std::abs(analysis.impulseResponse[2]) < 1e-15,
+          "2-point moving average impulse response matches h[0]=0.5, h[1]=0.5, h[n>=2]=0");
+
+    // Verify linear phase: constant group delay of 0.5 samples across passband
+    for (const auto& pt : analysis.frequencyResponse) {
+        if (pt.frequency < spec.sampleRate * 0.45) {
+            check(std::abs(pt.groupDelay - 0.5) < 1e-6,
+                  "2-point moving average has constant 0.5-sample group delay (linear phase)");
+        }
+    }
+
+    // Verify signal processing: averages current and previous input samples
+    const std::vector<double> input = {1.0, 3.0, 5.0, 7.0};
+    const auto output = dsp::SignalProcessor::process(coeff, input);
+    check(output.size() == 4 &&
+          std::abs(output[0] - 0.5) < 1e-12 &&
+          std::abs(output[1] - 2.0) < 1e-12 &&
+          std::abs(output[2] - 4.0) < 1e-12 &&
+          std::abs(output[3] - 6.0) < 1e-12,
+          "2-point moving average averages current and previous input samples");
+
+    const auto verified = dsp::FilterAnalysis::verify(spec, coeff, analysis);
+    check(verified.passed && verified.conjugateSymmetryOk && verified.referenceModelVerified,
+          "2-point moving average passes full linear-phase FIR verification");
+
+    // Verify FIR Linear-Phase Types I, II, III, IV
+    struct TypeCase { dsp::FirMode mode; std::vector<double> expectedTaps; double expectedDelay; };
+    const TypeCase cases[] = {
+        { dsp::FirMode::TypeI,   {0.5, 0.0, 0.5},  1.0 },
+        { dsp::FirMode::TypeII,  {0.5, 0.5},       0.5 },
+        { dsp::FirMode::TypeIII, {0.5, 0.0, -0.5}, 1.0 },
+        { dsp::FirMode::TypeIV,  {0.5, -0.5},      0.5 }
+    };
+    for (const auto& tc : cases) {
+        dsp::FilterSpec ts;
+        ts.response = dsp::FilterResponse::FIR;
+        ts.firMode = tc.mode;
+        ts.order = static_cast<int>(tc.expectedTaps.size()) - 1;
+        ts.sampleRate = 48000.0;
+        const auto c = dsp::designFilter(ts);
+        check(c.fir.size() == tc.expectedTaps.size(), "Type I-IV tap count matches");
+        for (size_t i = 0; i < c.fir.size(); ++i)
+            check(std::abs(c.fir[i] - tc.expectedTaps[i]) < 1e-15, "Type I-IV tap value matches");
+        const auto a = dsp::FilterAnalysis::compute(c, ts.sampleRate, 1024, ts.cutoffFreq);
+        for (const auto& pt : a.frequencyResponse) {
+            if (pt.frequency > 50.0 && pt.frequency < ts.sampleRate * 0.45)
+                check(std::abs(pt.groupDelay - tc.expectedDelay) < 1e-6, "Type I-IV constant group delay");
+        }
+        const auto v = dsp::FilterAnalysis::verify(ts, c, a);
+        check(v.passed && v.conjugateSymmetryOk && v.referenceModelVerified,
+              "Type I-IV passes full linear-phase verification");
     }
 }
 
@@ -315,6 +449,7 @@ int main() {
     runDesignMatrix();
     runBesselReference();
     runFirMatrix();
+    runMovingAverageChecks();
     runFileReaderChecks();
     runExporterChecks();
     runInvalidSpecChecks();

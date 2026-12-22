@@ -34,6 +34,8 @@ class FilterEngine : public QObject {
   Q_PROPERTY(int firWindow READ firWindow WRITE setFirWindow NOTIFY specChanged)
   Q_PROPERTY(double firWindowParam READ firWindowParam WRITE setFirWindowParam
                  NOTIFY specChanged)
+  Q_PROPERTY(int firMode READ firMode WRITE setFirMode NOTIFY specChanged)
+  Q_PROPERTY(bool isWindowedSinc READ isWindowedSinc NOTIFY specChanged)
 
   // Display names as properties so QML bindings refresh when the spec changes
   // (bindings do not track Q_INVOKABLE calls)
@@ -71,8 +73,10 @@ class FilterEngine : public QObject {
   Q_PROPERTY(QVariantMap stepMetrics READ stepMetrics NOTIFY resultsChanged)
   Q_PROPERTY(bool hasResults READ hasResults NOTIFY resultsChanged)
   Q_PROPERTY(bool isFir READ isFir NOTIFY resultsChanged)
+  Q_PROPERTY(bool isMovingAverage READ isMovingAverage NOTIFY specChanged)
   Q_PROPERTY(int sectionCount READ sectionCount NOTIFY resultsChanged)
   Q_PROPERTY(int tapCount READ tapCount NOTIFY resultsChanged)
+  Q_PROPERTY(QString impulseSymmetry READ impulseSymmetry NOTIFY resultsChanged)
 
 public:
   explicit FilterEngine(QObject *parent = nullptr);
@@ -89,12 +93,15 @@ public:
   double stopbandDb() const { return m_spec.stopbandDb; }
   int firWindow() const { return static_cast<int>(m_spec.firWindow); }
   double firWindowParam() const { return m_spec.firWindowParam; }
+  int firMode() const { return static_cast<int>(m_spec.firMode); }
+  bool isWindowedSinc() const { return m_spec.isWindowedSinc(); }
   int effectiveOrder() const;
   double edgeDb() const;
   QString orderLabel() const;
   QString firWindowLabel() const { return QString::fromStdString(m_spec.windowLabel()); }
-  bool windowUsesParam() const { return m_spec.isFir() && m_spec.windowUsesParam(); }
-  bool windowUsesAtten() const { return m_spec.isFir() && m_spec.windowUsesAtten(); }
+  bool isMovingAverage() const { return m_spec.isMovingAverage(); }
+  bool windowUsesParam() const { return m_spec.response == dsp::FilterResponse::FIR && m_spec.windowUsesParam(); }
+  bool windowUsesAtten() const { return m_spec.response == dsp::FilterResponse::FIR && m_spec.windowUsesAtten(); }
 
   QByteArray frequencyBuffer() const { return m_freqBuf; }
   QByteArray magnitudeBuffer() const { return m_magBuf; }
@@ -115,6 +122,7 @@ public:
   bool isFir() const { return m_coeff.isFir(); }
   int sectionCount() const { return static_cast<int>(m_coeff.sos.size()); }
   int tapCount() const { return static_cast<int>(m_coeff.fir.size()); }
+  QString impulseSymmetry() const;
   const dsp::FilterCoefficients& coefficients() const { return m_coeff; }
 
   // Property setters
@@ -128,6 +136,7 @@ public:
   void setStopbandDb(double v);
   void setFirWindow(int v);
   void setFirWindowParam(double v);
+  void setFirMode(int v);
 
   // QML-invokable methods
   Q_INVOKABLE void design();

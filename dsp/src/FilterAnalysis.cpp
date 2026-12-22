@@ -63,11 +63,28 @@ static std::pair<Complex, Complex> firHorner(const std::vector<double>& h, const
 
 // FIR group delay tau(w) = Re{ S / P }; also returns H(e^{jw}) from the same
 // pass so the analysis grid evaluates each frequency once.
+static bool isLinearPhaseFir(const std::vector<double>& h) {
+    if (h.empty()) return false;
+    double peak = 0.0;
+    for (double v : h) peak = std::max(peak, std::abs(v));
+    const double tol = std::max(1e-12, 1e-10 * peak);
+    bool sym = true, antisym = true;
+    const size_t n = h.size();
+    for (size_t i = 0; i < n / 2 + (n % 2); ++i) {
+        if (std::abs(h[i] - h[n - 1 - i]) > tol) sym = false;
+        if (std::abs(h[i] + h[n - 1 - i]) > tol) antisym = false;
+    }
+    return sym || antisym;
+}
+
 static double firGroupDelay(const FilterCoefficients& coeff, double omega, Complex* response = nullptr) {
     auto [num, numDeriv] = firHorner(coeff.fir, std::polar(1.0, -omega));
     if (response) *response = coeff.gain * num;
-    if (std::abs(num) <= 1e-10)
+    if (std::abs(num) <= 1e-8) {
+        if (isLinearPhaseFir(coeff.fir))
+            return static_cast<double>(coeff.fir.size() - 1) / 2.0;
         std::tie(num, numDeriv) = firHorner(coeff.fir, 1.0 / std::polar(1.0 - 1e-4, omega));
+    }
     if (std::abs(num) <= 1e-300) return 0.0;
     return (numDeriv / num).real();
 }
@@ -402,16 +419,22 @@ static VerificationResult verifyFir(const FilterSpec& spec,
     res.stage1Details += "[PASS] FIR is unconditionally stable: all " + std::to_string(coeff.poles.size()) +
                          " poles at z = 0.\n";
 
-    double maxAsym = 0.0;
-    for (size_t n = 0; n < taps; ++n)
-        maxAsym = std::max(maxAsym, std::abs(h[n] - h[taps - 1 - n]));
-    res.conjugateSymmetryOk = maxAsym <= 1e-12;
+    double maxSym = 0.0, maxAntisym = 0.0;
+    for (size_t n = 0; n < taps; ++n) {
+        maxSym = std::max(maxSym, std::abs(h[n] - h[taps - 1 - n]));
+        maxAntisym = std::max(maxAntisym, std::abs(h[n] + h[taps - 1 - n]));
+    }
+    const bool isSym = maxSym <= 1e-12;
+    const bool isAntisym = !isSym && maxAntisym <= 1e-12;
+    res.conjugateSymmetryOk = isSym || isAntisym;
     if (res.conjugateSymmetryOk) {
-        res.stage1Details += "[PASS] Linear Phase: taps are symmetric (max asymmetry " +
-                             std::to_string(maxAsym) + ").\n";
+        res.stage1Details += std::string("[PASS] Linear Phase: taps are ") +
+                             (isSym ? "symmetric" : "antisymmetric") +
+                             " (max error " + std::to_string(isSym ? maxSym : maxAntisym) + ").\n";
     } else {
         res.stage1Passed = false;
-        res.stage1Details += "[FAIL] Linear Phase: tap symmetry violated by " + std::to_string(maxAsym) + ".\n";
+        res.stage1Details += "[FAIL] Linear Phase: tap symmetry violated by " +
+                             std::to_string(std::min(maxSym, maxAntisym)) + ".\n";
     }
 
     double tapSum = 0.0;
@@ -506,24 +529,50 @@ static VerificationResult verifyFir(const FilterSpec& spec,
                              " points matched; group-delay relative error " + std::to_string(maxGdErr) + ").\n";
     }
 
-    // Windowed-sinc band edges sit at half amplitude (-6.02 dB)
-    const double expectedEdgeDb = -6.0205999133;
-    const double edges[] = {spec.cutoffFreq, spec.cutoffFreq2};
-    const int edgeCount = (spec.type == FilterType::BandPass || spec.type == FilterType::BandStop) ? 2 : 1;
-    double maxSpecErrDb = 0.0;
-    for (int i = 0; i < edgeCount; ++i) {
-        const double mag = std::abs(coeff.evaluate(2.0 * PI * edges[i] / spec.sampleRate));
-        const double measured = mag > 1e-15 ? 20.0 * std::log10(mag) : -300.0;
-        maxSpecErrDb = std::max(maxSpecErrDb, std::abs(measured - expectedEdgeDb));
-    }
-    res.maxSpecificationErrorDb = maxSpecErrDb;
-    res.specificationOk = maxSpecErrDb <= 1.0;
-    if (res.specificationOk) {
-        res.stage2Details += "[PASS] FIR band edges are within 1 dB of the -6.02 dB windowed-sinc target.\n";
+    if (spec.firMode == FirMode::MovingAverage) {
+        const double expectedTap = 1.0 / static_cast<double>(taps);
+        double maxTapErr = 0.0;
+        for (double v : h) maxTapErr = std::max(maxTapErr, std::abs(v - expectedTap));
+        const double dcDb = 20.0 * std::log10(std::max(1e-15, std::abs(coeff.evaluate(0.0))));
+        res.maxSpecificationErrorDb = std::abs(dcDb);
+        res.specificationOk = maxTapErr <= 1e-12 && std::abs(dcDb) <= 1e-6;
+        if (res.specificationOk) {
+            res.stage2Details += "[PASS] Moving Average: " + std::to_string(taps) +
+                                 "-point uniform taps (1/" + std::to_string(taps) +
+                                 "), exact linear phase (delay = " +
+                                 std::to_string(expectedDelay) + " samples).\n";
+        } else {
+            res.stage2Passed = false;
+            res.stage2Details += "[FAIL] Moving Average taps or DC gain deviate from 1/N.\n";
+        }
+    } else if (spec.firMode != FirMode::WindowedSinc) {
+        res.maxSpecificationErrorDb = 0.0;
+        res.specificationOk = res.conjugateSymmetryOk && res.referenceModelVerified;
+        if (res.specificationOk) {
+            res.stage2Details += "[PASS] Linear-phase FIR Type " +
+                                 std::string(taps % 2 == 1 ? (isSym ? "I" : "III") : (isSym ? "II" : "IV")) +
+                                 " verified (delay = " + std::to_string(expectedDelay) + " samples).\n";
+        }
     } else {
-        res.stage2Passed = false;
-        res.stage2Details += "[FAIL] FIR band edges miss the -6.02 dB target by " + std::to_string(maxSpecErrDb) +
-                             " dB (increase the order to sharpen the transition band).\n";
+        // Windowed-sinc band edges sit at half amplitude (-6.02 dB)
+        const double expectedEdgeDb = -6.0205999133;
+        const double edges[] = {spec.cutoffFreq, spec.cutoffFreq2};
+        const int edgeCount = (spec.type == FilterType::BandPass || spec.type == FilterType::BandStop) ? 2 : 1;
+        double maxSpecErrDb = 0.0;
+        for (int i = 0; i < edgeCount; ++i) {
+            const double mag = std::abs(coeff.evaluate(2.0 * PI * edges[i] / spec.sampleRate));
+            const double measured = mag > 1e-15 ? 20.0 * std::log10(mag) : -300.0;
+            maxSpecErrDb = std::max(maxSpecErrDb, std::abs(measured - expectedEdgeDb));
+        }
+        res.maxSpecificationErrorDb = maxSpecErrDb;
+        res.specificationOk = maxSpecErrDb <= 1.0;
+        if (res.specificationOk) {
+            res.stage2Details += "[PASS] FIR band edges are within 1 dB of the -6.02 dB windowed-sinc target.\n";
+        } else {
+            res.stage2Passed = false;
+            res.stage2Details += "[FAIL] FIR band edges miss the -6.02 dB target by " + std::to_string(maxSpecErrDb) +
+                                 " dB (increase the order to sharpen the transition band).\n";
+        }
     }
 
     res.passed = res.stage1Passed && res.stage2Passed && res.specificationOk;

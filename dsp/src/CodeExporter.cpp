@@ -15,6 +15,7 @@ static std::string timestamp() {
 
 // Cutoff description; the second edge only applies to band designs
 static std::string cutoffText(const FilterSpec& spec) {
+    if (spec.isFir() && !spec.isWindowedSinc()) return "N/A (fixed/moving-average FIR)";
     std::ostringstream ss;
     ss << spec.cutoffFreq << " Hz";
     if (spec.type == FilterType::BandPass || spec.type == FilterType::BandStop)
@@ -24,6 +25,12 @@ static std::string cutoffText(const FilterSpec& spec) {
 }
 
 static std::string structureText(const FilterCoefficients& coeff, const FilterSpec& spec) {
+    if (spec.isMovingAverage())
+        return "FIR, " + std::to_string(coeff.fir.size()) + "-point moving average";
+    if (spec.isFir() && !spec.isWindowedSinc())
+        return "FIR, Linear-Phase Type " + std::string(spec.firMode == dsp::FirMode::TypeI ? "I" :
+               spec.firMode == dsp::FirMode::TypeII ? "II" :
+               spec.firMode == dsp::FirMode::TypeIII ? "III" : "IV");
     if (coeff.isFir()) return "FIR, " + spec.windowLabel() + " window";
     return spec.responseName();
 }

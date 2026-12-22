@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.5.0] - 2026-12-22
+
+Supported platforms: Windows 10 (64-bit, version 1809 or later) and Windows 11, x64.
+
+### Added
+- **N-Point Moving Average FIR Design**: Added uniform moving-average FIR filters (2-point to 256-point, defaulting to 2-point $y[n] = \frac{1}{2}(x[n] + x[n-1])$) under **FIR > FIR Method**, plus a `moving_avg_2pt` preset.
+- **Linear-Phase FIR Types I–IV**: Added canonical Type I, Type II, Type III, and Type IV linear-phase FIR examples under **FIR > FIR Method** with difference equations, impulse responses, and exact group delays.
+- **Impulse Symmetry Classification**: Added live `Symmetric (Type I/II)`, `Antisymmetric (Type III/IV)`, and `Asymmetric` badges to the Impulse plot and Design summary card.
+
+### Fixed & Improved
+- **Flat Group Delay at Spectral Nulls**: Linear-phase FIR filters now evaluate their exact constant $(N-1)/2$ group delay at transmission zeros instead of spiking from off-unit-circle regularization.
+- **Antisymmetric FIR Verification**: Updated `FilterAnalysis::verify` and `FilterMathTests` to verify both symmetric and antisymmetric linear-phase FIR designs.
+
+---
+
+## [3.4.0] - 2026-10-28
+
+Supported platforms: Windows 10 (64-bit, version 1809 or later) and Windows 11, x64.
+
+### Added
+- **Multi-Format CSV Dataset Ingestion**: Robust support for CSV, TSV, TXT, and DAT files with automatic delimiter detection (comma, semicolon, tab, pipe, space) and European decimal comma support (`0,5`).
+- **Dedicated CSV Dataset Inspector**: Clean dataset preview modal with first-20-rows preview table, column statistics (Min, Max, Peak-to-Peak $V_{pp}$, Mean, RMS), and live re-parsing with delimiter and header overrides.
+- **Physical Sampling Rate Ingestion & Sync**: Automatic detection of timebase columns with sampling rate ($f_s$) and signal duration calculation. One-click button to synchronize the DSP filter's sampling rate to real-world CSV measurements.
+- **Multi-Channel In-Memory Caching**: Quick channel selector combo in the Simulation toolbar allows instantaneous switching between data streams without re-reading the file from disk.
+
+### Improved
+- **Streamlined Simulation Studio**: Clean, uncluttered toolbar and status bar matching the studio theme, with unblocked signal preset switching and drag-and-drop file ingestion.
+- **Fail-Safe DSP Pipeline**: In-memory column caching and non-destructive error handling protect active filter state during data import.
+
+---
+
 ## [3.3.0] - 2026-10-26
 
 Supported platforms: Windows 10 (64-bit, version 1809 or later) and Windows 11, x64.

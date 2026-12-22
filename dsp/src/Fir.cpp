@@ -230,7 +230,38 @@ int firEffectiveOrder(const FilterSpec& spec) noexcept {
     return (needsEven && spec.order % 2 != 0) ? spec.order + 1 : spec.order;
 }
 
+FilterCoefficients designMovingAverage(const FilterSpec& spec) {
+    const int order = spec.order;
+    const int taps = order + 1;
+    const double weight = 1.0 / static_cast<double>(taps);
+
+    FilterCoefficients out;
+    out.fir.assign(taps, weight);
+    out.gain = 1.0;
+    out.poles.assign(order, Complex{0.0, 0.0});
+    out.zeros = polynomialRoots(out.fir);
+    return out;
+}
+
 FilterCoefficients designFir(const FilterSpec& spec) {
+    if (spec.firMode == FirMode::MovingAverage)
+        return designMovingAverage(spec);
+    if (spec.firMode == FirMode::TypeI || spec.firMode == FirMode::TypeII ||
+        spec.firMode == FirMode::TypeIII || spec.firMode == FirMode::TypeIV) {
+        FilterCoefficients out;
+        switch (spec.firMode) {
+            case FirMode::TypeI:   out.fir = {0.5, 0.0, 0.5};  break; // Symmetric, odd length (order 2)
+            case FirMode::TypeII:  out.fir = {0.5, 0.5};       break; // Symmetric, even length (order 1)
+            case FirMode::TypeIII: out.fir = {0.5, 0.0, -0.5}; break; // Antisymmetric, odd length (order 2)
+            case FirMode::TypeIV:  out.fir = {0.5, -0.5};      break; // Antisymmetric, even length (order 1)
+            default: break;
+        }
+        out.gain = 1.0;
+        out.poles.assign(out.fir.size() - 1, Complex{0.0, 0.0});
+        out.zeros = polynomialRoots(out.fir);
+        return out;
+    }
+
     const int order = firEffectiveOrder(spec);
     const double alpha = order / 2.0;
     const double fs = spec.sampleRate;

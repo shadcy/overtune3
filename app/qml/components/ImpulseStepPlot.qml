@@ -543,6 +543,50 @@ Item {
                     }
                 }
             }
+
+            // Impulse symmetry badge (Symmetric / Antisymmetric / Asymmetric)
+            Rectangle {
+                visible: root.mode === 0
+                height: 22
+                width: visible ? (symLabel.implicitWidth + 14) : 0
+                radius: 4
+                color: filterEngine.impulseSymmetry.indexOf("Symmetric") === 0 || filterEngine.impulseSymmetry.indexOf("Antisymmetric") === 0
+                       ? Qt.rgba(0.18, 0.72, 0.48, 0.16)
+                       : theme.surfaceHigh
+                border.color: filterEngine.impulseSymmetry.indexOf("Symmetric") === 0 || filterEngine.impulseSymmetry.indexOf("Antisymmetric") === 0
+                              ? Qt.rgba(0.18, 0.72, 0.48, 0.55)
+                              : theme.borderColor
+                border.width: 1
+
+                Text {
+                    id: symLabel
+                    anchors.centerIn: parent
+                    text: {
+                        const s = filterEngine.impulseSymmetry
+                        if (s.indexOf("Type ") !== -1) {
+                            const t = s.substring(s.indexOf("Type "))
+                            return (s.indexOf("Antisymmetric") === 0 ? "Antisym · " : "Sym · ") + t.replace(")", "")
+                        }
+                        return s.split(" ")[0]
+                    }
+                    font.family: "Stack Sans Headline"
+                    font.pixelSize: 10
+                    font.weight: Font.DemiBold
+                    color: filterEngine.impulseSymmetry.indexOf("Symmetric") === 0 || filterEngine.impulseSymmetry.indexOf("Antisymmetric") === 0
+                           ? (theme.isDark ? "#4ADE80" : "#15803D")
+                           : theme.secondaryText
+                }
+
+                ToolTip.visible: symMouse.containsMouse
+                ToolTip.text: "Impulse Response: " + filterEngine.impulseSymmetry
+                ToolTip.delay: 300
+
+                MouseArea {
+                    id: symMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                }
+            }
         }
 
         // Right Controls Cluster (Data Cursor, Save, Copy, Menu)
@@ -941,7 +985,6 @@ Item {
     FileDialog {
         id: savePlotDialog
         title: "Save Plot Image"
-        options: FileDialog.DontUseNativeDialog
         fileMode: FileDialog.SaveFile
         nameFilters: ["PNG Image (*.png)", "JPEG Image (*.jpg *.jpeg)", "All files (*)"]
         defaultSuffix: "png"
